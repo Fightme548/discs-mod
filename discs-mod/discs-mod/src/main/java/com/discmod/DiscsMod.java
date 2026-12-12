@@ -8,6 +8,7 @@ public class DiscsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         ModItems.init();
+        ModRecipes.init();
         ModEntities.init();
         Networking.initServer();
         DiscManager.init();
