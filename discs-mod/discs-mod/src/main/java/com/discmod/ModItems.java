@@ -12,12 +12,13 @@ import net.minecraft.util.Rarity;
 
 public final class ModItems {
     public enum DiscType {
-        WOOD("wood", 4f), STONE("stone", 5f), COPPER("copper", 5f), IRON("iron", 6f),
-        GOLD("gold", 5f), DIAMOND("diamond", 8f), EMERALD("emerald", 7f),
-        AMETHYST("amethyst", 6f), NETHERITE("netherite", 10f);
+        WOOD("wood", 4f, 3), STONE("stone", 5f, 5), COPPER("copper", 5f, 7), IRON("iron", 6f, 9),
+        GOLD("gold", 5f, 11), DIAMOND("diamond", 8f, 14), EMERALD("emerald", 7f, 17),
+        AMETHYST("amethyst", 6f, 20), NETHERITE("netherite", 10f, 24);
         public final String id;
         public final float damage;
-        DiscType(String id, float damage) { this.id = id; this.damage = damage; }
+        public final int bounces;
+        DiscType(String id, float damage, int bounces) { this.id = id; this.damage = damage; this.bounces = bounces; }
     }
 
     public static final Map<DiscType, Item> DISCS = new EnumMap<>(DiscType.class);
@@ -26,10 +27,10 @@ public final class ModItems {
     public static void init() {
         for (DiscType t : DiscType.values()) {
             DISCS.put(t, Registry.register(Registries.ITEM, new Identifier(DiscsMod.ID, t.id + "_disc"),
-                    new DiscItem(new Item.Settings().maxCount(1), t.damage, false)));
+                    new DiscItem(new Item.Settings().maxCount(1), t.damage, t.bounces, false)));
         }
         GOD = Registry.register(Registries.ITEM, new Identifier(DiscsMod.ID, "god_disc"),
-                new DiscItem(new Item.Settings().maxCount(1).rarity(Rarity.EPIC), 20f, true));
+                new DiscItem(new Item.Settings().maxCount(1).rarity(Rarity.EPIC), 20f, 30, true));
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(e -> {
             DISCS.values().forEach(e::add);
             e.add(GOD);
