@@ -139,6 +139,10 @@ public final class DiscManager {
         ServerTickEvents.END_SERVER_TICK.register(DiscManager::tick);
     }
 
+       /** Undiscovered disc altars (disc id -> "x,y,z"), used by the Disc Locator. */
+    public static Map<String, String> altarLocations(MinecraftServer server) {
+        return new HashMap<>(state(server).locations);
+    } 
     /** True while an online player holds this disc item (used to block crafting a second copy). */
     public static boolean isHeld(Item item) {
         for (Map.Entry<DiscType, Item> e : ModItems.DISCS.entrySet())
