@@ -23,6 +23,7 @@ public final class ModItems {
 
     public static final Map<DiscType, Item> DISCS = new EnumMap<>(DiscType.class);
     public static Item GOD;
+    public static Item LOCATOR;
 
     public static void init() {
         for (DiscType t : DiscType.values()) {
@@ -31,9 +32,12 @@ public final class ModItems {
         }
         GOD = Registry.register(Registries.ITEM, new Identifier(DiscsMod.ID, "god_disc"),
                 new DiscItem(new Item.Settings().maxCount(1).rarity(Rarity.EPIC), 20f, 30, true));
+        LOCATOR = Registry.register(Registries.ITEM, new Identifier(DiscsMod.ID, "disc_locator"),
+                new DiscLocatorItem(new Item.Settings().maxCount(1).rarity(Rarity.UNCOMMON)));
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(e -> {
             DISCS.values().forEach(e::add);
             e.add(GOD);
+            e.add(LOCATOR);
         });
     }
 }
