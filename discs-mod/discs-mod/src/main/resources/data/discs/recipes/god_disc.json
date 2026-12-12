@@ -1,0 +1,42 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "WSC",
+    "GIE",
+    "DAN"
+  ],
+  "key": {
+    "W": {
+      "item": "discs:wood_disc"
+    },
+    "S": {
+      "item": "discs:stone_disc"
+    },
+    "C": {
+      "item": "discs:copper_disc"
+    },
+    "G": {
+      "item": "discs:gold_disc"
+    },
+    "I": {
+      "item": "discs:iron_disc"
+    },
+    "E": {
+      "item": "discs:emerald_disc"
+    },
+    "D": {
+      "item": "discs:diamond_disc"
+    },
+    "A": {
+      "item": "discs:amethyst_disc"
+    },
+    "N": {
+      "item": "discs:netherite_disc"
+    }
+  },
+  "result": {
+    "item": "discs:god_disc",
+    "count": 1
+  }
+}

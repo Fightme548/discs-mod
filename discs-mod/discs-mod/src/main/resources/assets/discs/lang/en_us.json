@@ -1,0 +1,16 @@
+{
+  "item.discs.wood_disc": "Wooden Disc",
+  "item.discs.stone_disc": "Stone Disc",
+  "item.discs.copper_disc": "Copper Disc",
+  "item.discs.iron_disc": "Iron Disc",
+  "item.discs.gold_disc": "Golden Disc",
+  "item.discs.diamond_disc": "Diamond Disc",
+  "item.discs.emerald_disc": "Emerald Disc",
+  "item.discs.amethyst_disc": "Amethyst Disc",
+  "item.discs.netherite_disc": "Netherite Disc",
+  "item.discs.god_disc": "God Disc",
+  "entity.discs.disc_projectile": "Thrown Disc",
+  "key.discs.toggle_ban": "Toggle God Disc Banning",
+  "category.discs": "Throwing Discs",
+  "gamerule.uniqueDiscs": "Only one of each disc per world"
+}
