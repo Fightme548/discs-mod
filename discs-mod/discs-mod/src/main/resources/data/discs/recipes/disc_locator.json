@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": ["WSC", "GIE", "DAN"],
+  "key": {
+    "W": {"tag": "minecraft:planks"},
+    "S": {"tag": "minecraft:stone_crafting_materials"},
+    "C": {"item": "minecraft:copper_ingot"},
+    "G": {"item": "minecraft:gold_ingot"},
+    "I": {"item": "minecraft:iron_ingot"},
+    "E": {"item": "minecraft:emerald"},
+    "D": {"item": "minecraft:diamond"},
+    "A": {"item": "minecraft:amethyst_shard"},
+    "N": {"item": "minecraft:netherite_ingot"}
+  },
+  "result": {"item": "discs:disc_locator", "count": 1}
+}
