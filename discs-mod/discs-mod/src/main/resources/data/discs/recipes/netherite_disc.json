@@ -1,5 +1,5 @@
 {
-  "type": "minecraft:crafting_shaped",
+  "type": "discs:unique_disc",
   "category": "equipment",
   "pattern": [
     " X ",
