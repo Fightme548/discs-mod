@@ -17,7 +17,7 @@ public final class Networking {
         ServerPlayNetworking.registerGlobalReceiver(TOGGLE, (server, player, handler, buf, sender) ->
             server.execute(() -> {
                 if (banningEnabled(player)) player.addCommandTag(OFF_TAG);
-                else player.removeCommandTag(OFF_TAG);
+                else player.removeScoreboardTag(OFF_TAG);
                 player.sendMessage(Text.literal("God Disc banning: "
                         + (banningEnabled(player) ? "ON" : "OFF")), true);
             }));
