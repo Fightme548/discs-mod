@@ -15,6 +15,6 @@ public final class ModEntities {
         DISC = Registry.register(Registries.ENTITY_TYPE, new Identifier(DiscsMod.ID, "disc_projectile"),
                 FabricEntityTypeBuilder.<DiscProjectile>create(SpawnGroup.MISC, DiscProjectile::new)
                         .dimensions(EntityDimensions.fixed(0.25f, 0.25f))
-                        .trackRangeBlocks(64).trackedUpdateRate(10).build());
+                       .trackRangeBlocks(64).trackedUpdateRate(1).forceTrackedVelocityUpdates(true).build());
     }
 }
