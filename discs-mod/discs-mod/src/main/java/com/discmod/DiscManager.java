@@ -2,6 +2,7 @@ package com.discmod;
 
 import com.discmod.ModItems.DiscType;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.GameRules;
+import net.minecraft.world.World;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.chunk.WorldChunk;
 
@@ -43,6 +45,10 @@ public final class DiscManager {
             GameRuleRegistry.register("uniqueDiscs", GameRules.Category.MISC, GameRuleFactory.createBooleanRule(true));
 
     private static final int RADIUS_BLOCKS = 100 * 16; // 100 chunks
+    /** One natural altar per CELL x CELL chunks (5 chunks = 80 blocks). */
+    private static final int CELL = 5;
+    /** Cells that have a loaded chunk but no altar decision yet. */
+    private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
     private static int ticks = 0;
 
     /** Which online player currently holds each disc (so a tie is settled the same way every tick). */
@@ -54,6 +60,7 @@ public final class DiscManager {
         public boolean generated = false;
         public Set<String> placed = new java.util.HashSet<>();       // discs that already have an altar
         public Map<String, String> locations = new HashMap<>();      // disc id -> "x,y,z" of its barrel
+        public Set<Long> cells = new java.util.HashSet<>();          // altar cells already handled
 
         @Override
         public NbtCompound writeNbt(NbtCompound nbt) {
@@ -64,6 +71,7 @@ public final class DiscManager {
             NbtCompound pl = new NbtCompound();
             placed.forEach(k -> pl.putBoolean(k, true));
             nbt.put("placed", pl);
+            nbt.putLongArray("cells", cells.stream().mapToLong(Long::longValue).toArray());
             return nbt;
         }
 
@@ -73,6 +81,7 @@ public final class DiscManager {
             NbtCompound loc = nbt.getCompound("locations");
             for (String k : loc.getKeys()) s.locations.put(k, loc.getString(k));
             for (String k : nbt.getCompound("placed").getKeys()) s.placed.add(k);
+            for (long k : nbt.getLongArray("cells")) s.cells.add(k);
             return s;
         }
     }
@@ -83,7 +92,11 @@ public final class DiscManager {
     }
 
     public static void init() {
-        ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> LOADED.add(chunk));
+        ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+            LOADED.add(chunk);
+            if (world.getRegistryKey() == World.OVERWORLD)
+                PENDING.add(cellKey(Math.floorDiv(chunk.getPos().x, CELL), Math.floorDiv(chunk.getPos().z, CELL)));
+        });
         ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> LOADED.remove(chunk));
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, env) ->
             dispatcher.register(CommandManager.literal("discaltar")
@@ -135,8 +148,9 @@ public final class DiscManager {
 
     private static void tick(MinecraftServer server) {
         ticks++;
-        if (!server.getGameRules().getBoolean(UNIQUE_DISCS)) return;
         State st = state(server);
+        if (ticks % 5 == 0) naturalStep(server.getOverworld(), st); // natural altars, one at a time
+        if (!server.getGameRules().getBoolean(UNIQUE_DISCS)) return;
         if (!st.generated && ticks >= 200 && ticks % 40 == 0) {
             generateStep(server.getOverworld(), st); // one altar every 2 seconds so the server doesn't lag
         }
@@ -146,14 +160,39 @@ public final class DiscManager {
 
     // ---------- placement ----------
 
+    private static long cellKey(int cellX, int cellZ) {
+        return (((long) cellX) << 32) | (cellZ & 0xFFFFFFFFL);
+    }
+
+    /** Builds the altar for one pending cell: one altar somewhere inside every 5x5 chunk cell. */
+    private static void naturalStep(ServerWorld world, State st) {
+        Iterator<Long> it = PENDING.iterator();
+        if (!it.hasNext()) return;
+        long key = it.next();
+        it.remove();
+        if (st.cells.contains(key)) return;
+        st.cells.add(key);
+        st.markDirty();
+
+        int cellX = (int) (key >> 32), cellZ = (int) key;
+        Random cr = Random.create(world.getSeed() ^ (key * -7046029254386353131L));
+        int span = CELL * 16;
+        int cx = cellX * span + 8 + cr.nextInt(span - 16); // 8 blocks from the cell edge so altars never overlap
+        int cz = cellZ * span + 8 + cr.nextInt(span - 16);
+        Altar.build(world, cx, cz, null, world.getRandom()); // loot altar, no disc (skipped if it's water)
+    }
+
+    /** The nine altars that hold a disc each, placed within 100 chunks of spawn. */
     private static void generateStep(ServerWorld world, State st) {
         BlockPos spawn = world.getSpawnPos();
         Random r = world.getRandom();
         for (DiscType t : DiscType.values()) {
             if (st.placed.contains(t.id)) continue;
-            BlockPos barrel = Altar.build(world, spawn, r, ModItems.DISCS.get(t), RADIUS_BLOCKS);
-            if (barrel != null)
-                st.locations.put(t.id, barrel.getX() + "," + barrel.getY() + "," + barrel.getZ());
+            int[] spot = Altar.pickDiscSpot(world, spawn, r, RADIUS_BLOCKS);
+            BlockPos barrel = Altar.build(world, spot[0], spot[1], ModItems.DISCS.get(t), r);
+            if (barrel == null) return; // landed in water: try again next step
+            st.cells.add(cellKey(Math.floorDiv(spot[0] >> 4, CELL), Math.floorDiv(spot[1] >> 4, CELL)));
+            st.locations.put(t.id, barrel.getX() + "," + barrel.getY() + "," + barrel.getZ());
             st.placed.add(t.id);
             st.markDirty();
             return;
