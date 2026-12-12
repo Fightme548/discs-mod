@@ -12,23 +12,19 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gamerule.v1.GameRuleFactory;
 import net.fabricmc.fabric.api.gamerule.v1.GameRuleRegistry;
-import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.block.entity.ChestBlockEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
-import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.GameRules;
-import net.minecraft.world.Heightmap;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.chunk.WorldChunk;
 
@@ -51,7 +47,8 @@ public final class DiscManager {
 
     public static class State extends PersistentState {
         public boolean generated = false;
-        public Map<String, String> locations = new HashMap<>(); // disc id -> "x,y,z"
+        public Set<String> placed = new java.util.HashSet<>();       // discs that already have an altar
+        public Map<String, String> locations = new HashMap<>();      // disc id -> "x,y,z" of its barrel
 
         @Override
         public NbtCompound writeNbt(NbtCompound nbt) {
@@ -59,6 +56,9 @@ public final class DiscManager {
             NbtCompound loc = new NbtCompound();
             locations.forEach(loc::putString);
             nbt.put("locations", loc);
+            NbtCompound pl = new NbtCompound();
+            placed.forEach(k -> pl.putBoolean(k, true));
+            nbt.put("placed", pl);
             return nbt;
         }
 
@@ -67,6 +67,7 @@ public final class DiscManager {
             s.generated = nbt.getBoolean("generated");
             NbtCompound loc = nbt.getCompound("locations");
             for (String k : loc.getKeys()) s.locations.put(k, loc.getString(k));
+            for (String k : nbt.getCompound("placed").getKeys()) s.placed.add(k);
             return s;
         }
     }
@@ -81,20 +82,20 @@ public final class DiscManager {
         ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> LOADED.remove(chunk));
         ServerTickEvents.END_SERVER_TICK.register(DiscManager::tick);
     }
+
     /** True while an online player holds this disc item (used to block crafting a second copy). */
     public static boolean isHeld(Item item) {
         for (Map.Entry<DiscType, Item> e : ModItems.DISCS.entrySet())
             if (e.getValue() == item) return HOLDERS.containsKey(e.getKey());
         return false;
     }
+
     private static void tick(MinecraftServer server) {
         ticks++;
         if (!server.getGameRules().getBoolean(UNIQUE_DISCS)) return;
         State st = state(server);
         if (!st.generated && ticks >= 200 && ticks % 40 == 0) {
-            generate(server.getOverworld(), st);
-            st.generated = true;
-            st.markDirty();
+            generateStep(server.getOverworld(), st); // one altar every 2 seconds so the server doesn't lag
         }
         // players every tick, loose/thrown discs every 5 ticks, containers every 20 ticks
         sweep(server, st, ticks % 5 == 0, ticks % 20 == 0);
@@ -102,49 +103,20 @@ public final class DiscManager {
 
     // ---------- placement ----------
 
-    private static void generate(ServerWorld world, State st) {
+    private static void generateStep(ServerWorld world, State st) {
         BlockPos spawn = world.getSpawnPos();
         Random r = world.getRandom();
-        int idx = 0;
         for (DiscType t : DiscType.values()) {
-            BlockPos from = spawn.add(r.nextInt(1601) - 800, 0, r.nextInt(1601) - 800);
-            BlockPos hit = world.locateStructure(StructureTags.VILLAGE, from, 50, false);
-            BlockPos at;
-            if (hit != null && Math.abs(hit.getX() - spawn.getX()) <= RADIUS_BLOCKS
-                    && Math.abs(hit.getZ() - spawn.getZ()) <= RADIUS_BLOCKS) {
-                at = hit.add(idx, 0, 0);
-            } else {
-                at = buildShrine(world, spawn, r); // no structure in range: make one at the edge
-            }
-            BlockPos chest = putInChest(world, at, ModItems.DISCS.get(t));
-            st.locations.put(t.id, chest.getX() + "," + chest.getY() + "," + chest.getZ());
-            idx++;
+            if (st.placed.contains(t.id)) continue;
+            BlockPos barrel = Altar.build(world, spawn, r, ModItems.DISCS.get(t), RADIUS_BLOCKS);
+            if (barrel != null)
+                st.locations.put(t.id, barrel.getX() + "," + barrel.getY() + "," + barrel.getZ());
+            st.placed.add(t.id);
+            st.markDirty();
+            return;
         }
-    }
-
-    private static BlockPos buildShrine(ServerWorld world, BlockPos spawn, Random r) {
-        double a = r.nextDouble() * Math.PI * 2;
-        int x = spawn.getX() + (int) (Math.cos(a) * (RADIUS_BLOCKS - 20));
-        int z = spawn.getZ() + (int) (Math.sin(a) * (RADIUS_BLOCKS - 20));
-        world.getChunk(new BlockPos(x, 64, z));
-        int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
-        for (int dx = -2; dx <= 2; dx++)
-            for (int dz = -2; dz <= 2; dz++) {
-                world.setBlockState(new BlockPos(x + dx, y - 1, z + dz), Blocks.STONE_BRICKS.getDefaultState());
-                if (Math.abs(dx) == 2 && Math.abs(dz) == 2)
-                    for (int h = 0; h < 3; h++)
-                        world.setBlockState(new BlockPos(x + dx, y + h, z + dz), Blocks.STONE_BRICKS.getDefaultState());
-            }
-        return new BlockPos(x, y, z);
-    }
-
-    private static BlockPos putInChest(ServerWorld world, BlockPos p, Item item) {
-        world.getChunk(p);
-        int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ());
-        BlockPos pos = new BlockPos(p.getX(), y, p.getZ());
-        world.setBlockState(pos, Blocks.CHEST.getDefaultState());
-        if (world.getBlockEntity(pos) instanceof ChestBlockEntity c) c.setStack(13, new ItemStack(item));
-        return pos;
+        st.generated = true; // every disc has its altar
+        st.markDirty();
     }
 
     // ---------- one-of-each enforcement ----------
@@ -232,7 +204,7 @@ public final class DiscManager {
         BlockPos pos = new BlockPos(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]));
         ServerWorld w = server.getOverworld();
         if (!w.isChunkLoaded(pos)) return; // try again later when the chunk is loaded
-        if (w.getBlockEntity(pos) instanceof ChestBlockEntity c) strip(c, item, false);
+        if (w.getBlockEntity(pos) instanceof Inventory inv) strip(inv, item, false);
         st.locations.remove(t.id);
         st.markDirty();
     }
