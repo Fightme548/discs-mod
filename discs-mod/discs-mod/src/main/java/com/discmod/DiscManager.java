@@ -8,11 +8,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gamerule.v1.GameRuleFactory;
 import net.fabricmc.fabric.api.gamerule.v1.GameRuleRegistry;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.command.CommandSource;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.inventory.Inventory;
@@ -20,8 +23,10 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.GameRules;
@@ -80,6 +85,44 @@ public final class DiscManager {
     public static void init() {
         ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> LOADED.add(chunk));
         ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> LOADED.remove(chunk));
+        CommandRegistrationCallback.EVENT.register((dispatcher, registry, env) ->
+            dispatcher.register(CommandManager.literal("discaltar")
+                .requires(src -> src.hasPermissionLevel(2))
+                // /discaltar  -> a random undiscovered altar
+                .executes(ctx -> {
+                    State st = state(ctx.getSource().getServer());
+                    if (st.locations.isEmpty()) {
+                        ctx.getSource().sendFeedback(() -> Text.literal("No undiscovered disc altars."), false);
+                        return 0;
+                    }
+                    List<String> ids = new ArrayList<>(st.locations.keySet());
+                    String id = ids.get(ctx.getSource().getWorld().getRandom().nextInt(ids.size()));
+                    String loc = st.locations.get(id);
+                    ctx.getSource().sendFeedback(() -> Text.literal(
+                            id + " disc altar: " + loc.replace(",", " ")), false);
+                    return 1;
+                })
+                // /discaltar <disc>  -> that disc's altar
+                .then(CommandManager.argument("disc", StringArgumentType.word())
+                    .suggests((ctx, builder) -> CommandSource.suggestMatching(
+                            java.util.Arrays.stream(DiscType.values()).map(t -> t.id), builder))
+                    .executes(ctx -> {
+                        String id = StringArgumentType.getString(ctx, "disc").toLowerCase();
+                        if (java.util.Arrays.stream(DiscType.values()).noneMatch(t -> t.id.equals(id))) {
+                            ctx.getSource().sendError(Text.literal(
+                                    "Unknown disc. Try wood, stone, copper, iron, gold, diamond, emerald, amethyst or netherite."));
+                            return 0;
+                        }
+                        String loc = state(ctx.getSource().getServer()).locations.get(id);
+                        if (loc == null) {
+                            ctx.getSource().sendFeedback(() -> Text.literal(
+                                    "The " + id + " disc has no undiscovered altar (already found, or not placed yet)."), false);
+                            return 0;
+                        }
+                        ctx.getSource().sendFeedback(() -> Text.literal(
+                                id + " disc altar: " + loc.replace(",", " ")), false);
+                        return 1;
+                    }))));
         ServerTickEvents.END_SERVER_TICK.register(DiscManager::tick);
     }
 
