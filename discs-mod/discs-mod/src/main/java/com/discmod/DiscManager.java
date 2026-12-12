@@ -81,7 +81,12 @@ public final class DiscManager {
         ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> LOADED.remove(chunk));
         ServerTickEvents.END_SERVER_TICK.register(DiscManager::tick);
     }
-
+    /** True while an online player holds this disc item (used to block crafting a second copy). */
+    public static boolean isHeld(Item item) {
+        for (Map.Entry<DiscType, Item> e : ModItems.DISCS.entrySet())
+            if (e.getValue() == item) return HOLDERS.containsKey(e.getKey());
+        return false;
+    }
     private static void tick(MinecraftServer server) {
         ticks++;
         if (!server.getGameRules().getBoolean(UNIQUE_DISCS)) return;
