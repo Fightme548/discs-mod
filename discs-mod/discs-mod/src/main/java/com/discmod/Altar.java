@@ -1,5 +1,8 @@
 package com.discmod;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import net.minecraft.block.BarrelBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -15,23 +18,39 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.Heightmap;
 
-/** The magic altar: a stone platform with 6 barrels of end-city loot, one of which holds a disc. */
+/** The magic altar: a stone platform with 5 to 8 barrels of end-city loot placed anywhere on it. */
 public final class Altar {
-    // Barrel positions relative to the centre of the altar (6 barrels).
-    private static final int[][] BARRELS = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {2, 2}, {-2, -2}};
+    /** Chance for each barrel to also hold 1-2 netherite ingots. */
+    private static final float NETHERITE_CHANCE = 0.15f;
 
-    /** Builds an altar somewhere in the radius and returns the position of the barrel holding the disc. */
-    public static BlockPos build(ServerWorld w, BlockPos spawn, Random r, Item disc, int radius) {
-        int cx = spawn.getX(), cz = spawn.getZ(), y = 64;
+    /** Ground height at this spot, or Integer.MIN_VALUE if it is water. */
+    public static int groundY(ServerWorld w, int x, int z) {
+        w.getChunk(new BlockPos(x, 64, z));
+        int y = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
+        return w.getBlockState(new BlockPos(x, y - 1, z)).getFluidState().isEmpty() ? y : Integer.MIN_VALUE;
+    }
+
+    /** Picks a random spot 200 to (radius-50) blocks from spawn, preferring dry land. Returns {x, z}. */
+    public static int[] pickDiscSpot(ServerWorld w, BlockPos spawn, Random r, int radius) {
+        int x = spawn.getX(), z = spawn.getZ();
         for (int attempt = 0; attempt < 20; attempt++) {
             double a = r.nextDouble() * Math.PI * 2;
             double dist = 200 + r.nextDouble() * (radius - 250);
-            cx = spawn.getX() + (int) (Math.cos(a) * dist);
-            cz = spawn.getZ() + (int) (Math.sin(a) * dist);
-            w.getChunk(new BlockPos(cx, 64, cz));
-            y = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, cx, cz);
-            if (w.getBlockState(new BlockPos(cx, y - 1, cz)).getFluidState().isEmpty()) break; // not in water
+            x = spawn.getX() + (int) (Math.cos(a) * dist);
+            z = spawn.getZ() + (int) (Math.sin(a) * dist);
+            if (groundY(w, x, z) != Integer.MIN_VALUE) break;
         }
+        return new int[]{x, z};
+    }
+
+    /**
+     * Builds an altar centred on (cx, cz). If disc is not null, one random barrel also holds that disc
+     * and its position is returned. Returns null if there is no disc or the spot was water (nothing built).
+     */
+    public static BlockPos build(ServerWorld w, int cx, int cz, Item disc, Random r) {
+        int y = groundY(w, cx, cz);
+        if (y == Integer.MIN_VALUE) return null;
+
         // make sure the whole footprint is generated
         for (int dx = -4; dx <= 4; dx += 4)
             for (int dz = -4; dz <= 4; dz += 4) w.getChunk(new BlockPos(cx + dx, 64, cz + dz));
@@ -62,17 +81,27 @@ public final class Altar {
                 set(w, cx + sx, y, cz + sz, Blocks.AMETHYST_CLUSTER);
             }
 
-        // the barrels: every one gets end-city loot, a few get netherite, one holds the disc
-        int discIndex = r.nextInt(BARRELS.length);
+        // every free block on the platform is a possible barrel spot
+        List<int[]> spots = new ArrayList<>();
+        for (int dx = -4; dx <= 4; dx++)
+            for (int dz = -4; dz <= 4; dz++) {
+                boolean centre = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+                boolean pillar = Math.abs(dx) == 3 && Math.abs(dz) == 3;
+                if (!centre && !pillar) spots.add(new int[]{dx, dz});
+            }
+        Collections.shuffle(spots, new java.util.Random(r.nextLong()));
+
+        int count = 5 + r.nextInt(4); // 5 to 8 barrels
+        int discIndex = r.nextInt(count);
         BlockPos discBarrel = null;
-        for (int i = 0; i < BARRELS.length; i++) {
-            BlockPos pos = new BlockPos(cx + BARRELS[i][0], y, cz + BARRELS[i][1]);
+        for (int i = 0; i < count; i++) {
+            BlockPos pos = new BlockPos(cx + spots.get(i)[0], y, cz + spots.get(i)[1]);
             w.setBlockState(pos, Blocks.BARREL.getDefaultState().with(BarrelBlock.FACING, Direction.UP));
             LootableContainerBlockEntity.setLootTable(w, r, pos, LootTables.END_CITY_TREASURE_CHEST);
             if (w.getBlockEntity(pos) instanceof LootableContainerBlockEntity be) {
                 be.checkLootInteraction(null); // roll the loot now so the extras can be added
-                if (r.nextFloat() < 0.35f) insert(be, new ItemStack(Items.NETHERITE_INGOT, 1 + r.nextInt(2)), r);
-                if (i == discIndex) {
+                if (r.nextFloat() < NETHERITE_CHANCE) insert(be, new ItemStack(Items.NETHERITE_INGOT, 1 + r.nextInt(2)), r);
+                if (disc != null && i == discIndex) {
                     insert(be, new ItemStack(disc), r);
                     discBarrel = pos;
                 }
