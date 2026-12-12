@@ -45,10 +45,18 @@ public final class DiscManager {
             GameRuleRegistry.register("uniqueDiscs", GameRules.Category.MISC, GameRuleFactory.createBooleanRule(true));
 
     private static final int RADIUS_BLOCKS = 100 * 16; // 100 chunks
-    /** One natural altar per CELL x CELL chunks (5 chunks = 80 blocks). */
-    private static final int CELL = 5;
+    /** One natural altar per CELL x CELL chunks (7 chunks = 112 blocks). */
+    private static final int CELL = 7;
+    /** Minimum distance between two disc altars. */
+    private static final int OVERWORLD_MIN_SEP = 700;
+    private static final int NETHER_RADIUS = 600;       // nether blocks around the nether point above spawn
+    private static final int NETHER_MIN_SEP = 350;
+    /** These discs are hidden in the Nether, the rest in the Overworld. */
+    private static final Set<DiscType> NETHER_DISCS =
+            java.util.EnumSet.of(DiscType.GOLD, DiscType.EMERALD, DiscType.NETHERITE);
     /** Cells that have a loaded chunk but no altar decision yet. */
     private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> PENDING_NETHER = ConcurrentHashMap.newKeySet();
     private static int ticks = 0;
 
     /** Which online player currently holds each disc (so a tie is settled the same way every tick). */
@@ -60,7 +68,9 @@ public final class DiscManager {
         public boolean generated = false;
         public Set<String> placed = new java.util.HashSet<>();       // discs that already have an altar
         public Map<String, String> locations = new HashMap<>();      // disc id -> "x,y,z" of its barrel
-        public Set<Long> cells = new java.util.HashSet<>();          // altar cells already handled
+        public Set<Long> cells = new java.util.HashSet<>();          // overworld altar cells already handled
+        public Set<Long> netherCells = new java.util.HashSet<>();    // nether altar cells already handled
+        public Map<String, String> spots = new HashMap<>();          // disc id -> "x,z,o|n" where its altar was built
 
         @Override
         public NbtCompound writeNbt(NbtCompound nbt) {
@@ -72,6 +82,10 @@ public final class DiscManager {
             placed.forEach(k -> pl.putBoolean(k, true));
             nbt.put("placed", pl);
             nbt.putLongArray("cells", cells.stream().mapToLong(Long::longValue).toArray());
+            nbt.putLongArray("netherCells", netherCells.stream().mapToLong(Long::longValue).toArray());
+            NbtCompound sp = new NbtCompound();
+            spots.forEach(sp::putString);
+            nbt.put("spots", sp);
             return nbt;
         }
 
@@ -82,6 +96,9 @@ public final class DiscManager {
             for (String k : loc.getKeys()) s.locations.put(k, loc.getString(k));
             for (String k : nbt.getCompound("placed").getKeys()) s.placed.add(k);
             for (long k : nbt.getLongArray("cells")) s.cells.add(k);
+            for (long k : nbt.getLongArray("netherCells")) s.netherCells.add(k);
+            NbtCompound sp = nbt.getCompound("spots");
+            for (String k : sp.getKeys()) s.spots.put(k, sp.getString(k));
             return s;
         }
     }
@@ -94,8 +111,9 @@ public final class DiscManager {
     public static void init() {
         ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
             LOADED.add(chunk);
-            if (world.getRegistryKey() == World.OVERWORLD)
-                PENDING.add(cellKey(Math.floorDiv(chunk.getPos().x, CELL), Math.floorDiv(chunk.getPos().z, CELL)));
+            long key = cellKey(Math.floorDiv(chunk.getPos().x, CELL), Math.floorDiv(chunk.getPos().z, CELL));
+            if (world.getRegistryKey() == World.OVERWORLD) PENDING.add(key);
+            else if (world.getRegistryKey() == World.NETHER) PENDING_NETHER.add(key);
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> LOADED.remove(chunk));
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, env) ->
@@ -112,7 +130,7 @@ public final class DiscManager {
                     String id = ids.get(ctx.getSource().getWorld().getRandom().nextInt(ids.size()));
                     String loc = st.locations.get(id);
                     ctx.getSource().sendFeedback(() -> Text.literal(
-                            id + " disc altar: " + loc.replace(",", " ")), false);
+                            id + " disc altar: " + describe(loc)), false);
                     return 1;
                 })
                 // /discaltar <disc>  -> that disc's altar
@@ -133,16 +151,23 @@ public final class DiscManager {
                             return 0;
                         }
                         ctx.getSource().sendFeedback(() -> Text.literal(
-                                id + " disc altar: " + loc.replace(",", " ")), false);
+                                id + " disc altar: " + describe(loc)), false);
                         return 1;
                     }))));
         ServerTickEvents.END_SERVER_TICK.register(DiscManager::tick);
     }
 
-       /** Undiscovered disc altars (disc id -> "x,y,z"), used by the Disc Locator. */
+    /** "x y z" plus the dimension if it is in the Nether. */
+    private static String describe(String loc) {
+        String[] a = loc.split(",");
+        return a[0] + " " + a[1] + " " + a[2] + (a.length > 3 && a[3].equals("n") ? " (in the Nether)" : "");
+    }
+
+    /** Undiscovered disc altars (disc id -> "x,y,z"), used by the Disc Locator. */
     public static Map<String, String> altarLocations(MinecraftServer server) {
         return new HashMap<>(state(server).locations);
-    } 
+    }
+
     /** True while an online player holds this disc item (used to block crafting a second copy). */
     public static boolean isHeld(Item item) {
         for (Map.Entry<DiscType, Item> e : ModItems.DISCS.entrySet())
@@ -153,10 +178,14 @@ public final class DiscManager {
     private static void tick(MinecraftServer server) {
         ticks++;
         State st = state(server);
-        if (ticks % 5 == 0) naturalStep(server.getOverworld(), st); // natural altars, one at a time
+        if (ticks % 10 == 0) naturalStep(server.getOverworld(), st, PENDING, st.cells); // natural altars, one at a time
+        if (ticks % 10 == 5) {
+            ServerWorld nether = server.getWorld(World.NETHER);
+            if (nether != null) naturalStep(nether, st, PENDING_NETHER, st.netherCells);
+        }
         if (!server.getGameRules().getBoolean(UNIQUE_DISCS)) return;
         if (!st.generated && ticks >= 200 && ticks % 40 == 0) {
-            generateStep(server.getOverworld(), st); // one altar every 2 seconds so the server doesn't lag
+            generateStep(server, st); // one altar every 2 seconds so the server doesn't lag
         }
         // players every tick, loose/thrown discs every 5 ticks, containers every 20 ticks
         sweep(server, st, ticks % 5 == 0, ticks % 20 == 0);
@@ -168,14 +197,14 @@ public final class DiscManager {
         return (((long) cellX) << 32) | (cellZ & 0xFFFFFFFFL);
     }
 
-    /** Builds the altar for one pending cell: one altar somewhere inside every 5x5 chunk cell. */
-    private static void naturalStep(ServerWorld world, State st) {
-        Iterator<Long> it = PENDING.iterator();
+    /** Builds the altar for one pending cell: one altar somewhere inside every CELL x CELL chunk area. */
+    private static void naturalStep(ServerWorld world, State st, Set<Long> pending, Set<Long> done) {
+        Iterator<Long> it = pending.iterator();
         if (!it.hasNext()) return;
         long key = it.next();
         it.remove();
-        if (st.cells.contains(key)) return;
-        st.cells.add(key);
+        if (done.contains(key)) return;
+        done.add(key);
         st.markDirty();
 
         int cellX = (int) (key >> 32), cellZ = (int) key;
@@ -183,20 +212,42 @@ public final class DiscManager {
         int span = CELL * 16;
         int cx = cellX * span + 8 + cr.nextInt(span - 16); // 8 blocks from the cell edge so altars never overlap
         int cz = cellZ * span + 8 + cr.nextInt(span - 16);
-        Altar.build(world, cx, cz, null, world.getRandom()); // loot altar, no disc (skipped if it's water)
+        Altar.build(world, cx, cz, null, world.getRandom()); // loot altar, no disc (skipped if there is no good ground)
     }
 
-    /** The nine altars that hold a disc each, placed within 100 chunks of spawn. */
-    private static void generateStep(ServerWorld world, State st) {
-        BlockPos spawn = world.getSpawnPos();
-        Random r = world.getRandom();
+    /** The nine altars that hold a disc each: some in the Overworld, some in the Nether, spread far apart. */
+    private static void generateStep(MinecraftServer server, State st) {
+        ServerWorld overworld = server.getOverworld();
+        BlockPos spawn = overworld.getSpawnPos();
+        Random r = overworld.getRandom();
         for (DiscType t : DiscType.values()) {
             if (st.placed.contains(t.id)) continue;
-            int[] spot = Altar.pickDiscSpot(world, spawn, r, RADIUS_BLOCKS);
+
+            ServerWorld world = overworld;
+            boolean nether = false;
+            if (NETHER_DISCS.contains(t)) {
+                ServerWorld n = server.getWorld(World.NETHER);
+                if (n != null) { world = n; nether = true; }
+            }
+            int centreX = nether ? spawn.getX() / 8 : spawn.getX();
+            int centreZ = nether ? spawn.getZ() / 8 : spawn.getZ();
+            int radius = nether ? NETHER_RADIUS : RADIUS_BLOCKS;
+            int sep = nether ? NETHER_MIN_SEP : OVERWORLD_MIN_SEP;
+
+            List<int[]> existing = new ArrayList<>();
+            for (String v : st.spots.values()) {
+                String[] p = v.split(",");
+                if (p[2].equals("n") == nether) existing.add(new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1])});
+            }
+
+            int[] spot = Altar.pickDiscSpot(world, centreX, centreZ, r, radius, sep, existing);
             BlockPos barrel = Altar.build(world, spot[0], spot[1], ModItems.DISCS.get(t), r);
-            if (barrel == null) return; // landed in water: try again next step
-            st.cells.add(cellKey(Math.floorDiv(spot[0] >> 4, CELL), Math.floorDiv(spot[1] >> 4, CELL)));
-            st.locations.put(t.id, barrel.getX() + "," + barrel.getY() + "," + barrel.getZ());
+            if (barrel == null) return; // no good ground there: try again next step
+
+            (nether ? st.netherCells : st.cells).add(
+                    cellKey(Math.floorDiv(spot[0] >> 4, CELL), Math.floorDiv(spot[1] >> 4, CELL)));
+            st.spots.put(t.id, spot[0] + "," + spot[1] + "," + (nether ? "n" : "o"));
+            st.locations.put(t.id, barrel.getX() + "," + barrel.getY() + "," + barrel.getZ() + (nether ? ",n" : ""));
             st.placed.add(t.id);
             st.markDirty();
             return;
@@ -288,8 +339,9 @@ public final class DiscManager {
         if (loc == null) return;
         String[] a = loc.split(",");
         BlockPos pos = new BlockPos(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]));
-        ServerWorld w = server.getOverworld();
-        if (!w.isChunkLoaded(pos)) return; // try again later when the chunk is loaded
+        boolean nether = a.length > 3 && a[3].equals("n");
+        ServerWorld w = nether ? server.getWorld(World.NETHER) : server.getOverworld();
+        if (w == null || !w.isChunkLoaded(pos)) return; // try again later when the chunk is loaded
         if (w.getBlockEntity(pos) instanceof Inventory inv) strip(inv, item, false);
         st.locations.remove(t.id);
         st.markDirty();
